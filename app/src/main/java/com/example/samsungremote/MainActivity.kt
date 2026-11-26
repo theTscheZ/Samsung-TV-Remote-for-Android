@@ -545,6 +545,9 @@ private fun CompactRemote(
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onMirror, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Cast, "Handybildschirm spiegeln", modifier = Modifier.size(22.dp))
+            }
             IconButton(onClick = onReconnect, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Default.Refresh, "Neu verbinden", modifier = Modifier.size(20.dp))
             }
@@ -565,7 +568,6 @@ private fun CompactRemote(
                 background = Color(0xFF3D2838),
                 tint = Color(0xFFFFAFC3),
                 onClick = onPower)
-            ControlButton(Icons.Default.Cast, "Bildschirm spiegeln", onClick = onMirror)
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
