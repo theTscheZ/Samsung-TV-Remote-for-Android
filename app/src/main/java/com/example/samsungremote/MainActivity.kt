@@ -1,6 +1,9 @@
 package com.example.samsungremote
 
 import android.os.Bundle
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -119,6 +122,18 @@ private fun RemoteApp() {
     fun launch(app: TvApp) {
         if (!client.launch(app.id)) status = "App konnte nicht gestartet werden"
     }
+    fun openScreenMirroring() {
+        try {
+            context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+                Toast.makeText(context, "Smart View im Schnellmenü öffnen und TV auswählen", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                Toast.makeText(context, "Smart View im Schnellmenü öffnen", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     DisposableEffect(client, activity) {
         val observer = LifecycleEventObserver { _, event ->
@@ -218,6 +233,7 @@ private fun RemoteApp() {
                                     }
                                 },
                                 onKey = ::key,
+                                onMirror = ::openScreenMirroring,
                                 onPlayPause = { play ->
                                     if (client.key(if (play) "KEY_PLAY" else "KEY_PAUSE")) true
                                     else { status = "Bitte TV zuerst verbinden"; false }
@@ -509,6 +525,7 @@ private fun CompactRemote(
     onReconnect: () -> Unit,
     onPower: () -> Unit,
     onKey: (String) -> Unit,
+    onMirror: () -> Unit,
     onPlayPause: (Boolean) -> Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -548,6 +565,7 @@ private fun CompactRemote(
                 background = Color(0xFF3D2838),
                 tint = Color(0xFFFFAFC3),
                 onClick = onPower)
+            ControlButton(Icons.Default.Cast, "Bildschirm spiegeln", onClick = onMirror)
         }
 
         BoxWithConstraints(Modifier.fillMaxWidth()) {
