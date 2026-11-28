@@ -22,7 +22,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -707,19 +707,19 @@ private fun RepeatKeySurface(
                 detectTapGestures(
                     onPress = {
                         latestAction()
-                        val repeatJob: Job = kotlinx.coroutines.CoroutineScope(
-                            coroutineContext
-                        ).launch {
-                            delay(420L)
-                            while (true) {
-                                latestAction()
-                                delay(125L)
+                        coroutineScope {
+                            val repeatJob = launch {
+                                delay(420L)
+                                while (true) {
+                                    latestAction()
+                                    delay(125L)
+                                }
                             }
-                        }
-                        try {
-                            tryAwaitRelease()
-                        } finally {
-                            repeatJob.cancel()
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                repeatJob.cancel()
+                            }
                         }
                     }
                 )
