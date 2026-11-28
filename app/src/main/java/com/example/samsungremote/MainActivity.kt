@@ -18,6 +18,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import kotlinx.coroutines.Job
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -579,14 +584,14 @@ private fun CompactRemote(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    ControlButton(Icons.Default.Add, "Lauter", onClick = { onKey("KEY_VOLUP") })
+                    RepeatControlButton(Icons.Default.Add, "Lauter", onRepeat = { onKey("KEY_VOLUP") })
                     Icon(
                         imageVector = Icons.Default.VolumeUp,
                         contentDescription = "Lautstärke",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(25.dp)
                     )
-                    ControlButton(Icons.Default.Remove, "Leiser", onClick = { onKey("KEY_VOLDOWN") })
+                    RepeatControlButton(Icons.Default.Remove, "Leiser", onRepeat = { onKey("KEY_VOLDOWN") })
                 }
                 Box(
                     Modifier.size(padSize).clip(CircleShape)
@@ -594,22 +599,30 @@ private fun CompactRemote(
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    IconButton(onClick = { onKey("KEY_UP") },
-                        modifier = Modifier.align(Alignment.TopCenter).size(54.dp)) {
-                        Icon(Icons.Default.KeyboardArrowUp, "Hoch", modifier = Modifier.size(32.dp))
-                    }
-                    IconButton(onClick = { onKey("KEY_DOWN") },
-                        modifier = Modifier.align(Alignment.BottomCenter).size(54.dp)) {
-                        Icon(Icons.Default.KeyboardArrowDown, "Runter", modifier = Modifier.size(32.dp))
-                    }
-                    IconButton(onClick = { onKey("KEY_LEFT") },
-                        modifier = Modifier.align(Alignment.CenterStart).size(54.dp)) {
-                        Icon(Icons.Default.KeyboardArrowLeft, "Links", modifier = Modifier.size(32.dp))
-                    }
-                    IconButton(onClick = { onKey("KEY_RIGHT") },
-                        modifier = Modifier.align(Alignment.CenterEnd).size(54.dp)) {
-                        Icon(Icons.Default.KeyboardArrowRight, "Rechts", modifier = Modifier.size(32.dp))
-                    }
+                    RepeatDirectionButton(
+                        image = Icons.Default.KeyboardArrowUp,
+                        description = "Hoch",
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        onRepeat = { onKey("KEY_UP") }
+                    )
+                    RepeatDirectionButton(
+                        image = Icons.Default.KeyboardArrowDown,
+                        description = "Runter",
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        onRepeat = { onKey("KEY_DOWN") }
+                    )
+                    RepeatDirectionButton(
+                        image = Icons.Default.KeyboardArrowLeft,
+                        description = "Links",
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        onRepeat = { onKey("KEY_LEFT") }
+                    )
+                    RepeatDirectionButton(
+                        image = Icons.Default.KeyboardArrowRight,
+                        description = "Rechts",
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        onRepeat = { onKey("KEY_RIGHT") }
+                    )
                     FilledTonalButton(
                         onClick = { onKey("KEY_ENTER") },
                         modifier = Modifier.size(64.dp),
@@ -624,13 +637,11 @@ private fun CompactRemote(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    ControlButton(Icons.Default.Add, "Sender hoch",
-                        onClick = { onKey("KEY_CHUP") })
+                    RepeatControlButton(Icons.Default.Add, "Sender hoch", onRepeat = { onKey("KEY_CHUP") })
                     Icon(Icons.Default.Tv, contentDescription = "Sender",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp))
-                    ControlButton(Icons.Default.Remove, "Sender runter",
-                        onClick = { onKey("KEY_CHDOWN") })
+                    RepeatControlButton(Icons.Default.Remove, "Sender runter", onRepeat = { onKey("KEY_CHDOWN") })
                 }
             }
         }
@@ -668,6 +679,72 @@ private fun ControlButton(
             modifier = Modifier.size(26.dp))
     }
 }
+
+/**
+ * Send a single TV key on touch-down. After a short hold, repeat until finger-up
+ * or cancellation. The clickable semantics also support accessibility activation.
+ */
+@Composable
+private fun RepeatKeySurface(
+    image: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+    background: Color = MaterialTheme.colorScheme.surfaceVariant,
+    onRepeat: () -> Unit
+) {
+    val latestAction by rememberUpdatedState(onRepeat)
+    Box(
+        modifier = modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(background)
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+                onClick { latestAction(); true }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        latestAction()
+                        val repeatJob: Job = kotlinx.coroutines.CoroutineScope(
+                            coroutineContext
+                        ).launch {
+                            delay(420L)
+                            while (true) {
+                                latestAction()
+                                delay(125L)
+                            }
+                        }
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            repeatJob.cancel()
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(image, contentDescription = null, modifier = Modifier.size(30.dp))
+    }
+}
+
+@Composable
+private fun RepeatControlButton(
+    image: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onRepeat: () -> Unit
+) = RepeatKeySurface(image, description, onRepeat = onRepeat)
+
+@Composable
+private fun RepeatDirectionButton(
+    image: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+    onRepeat: () -> Unit
+) = RepeatKeySurface(image, description, modifier = modifier.size(54.dp),
+    background = Color.Transparent, onRepeat = onRepeat)
 
 @Composable
 private fun Panel(content: @Composable ColumnScope.() -> Unit) {
