@@ -120,7 +120,6 @@ class TvClient(
         if (!isPrivateIp(cleaned)) { onStatus("Nur private IPv4-Adressen erlaubt"); return }
         if (!force && cleaned == host && (connected || connecting || System.currentTimeMillis() < nextAutoRetryAt)) return
         connecting = true
-        authorizationOpen = false
         lastConnectAttempt = System.currentTimeMillis()
         // cancel() also terminates a stuck handshake; close() can leave it dangling.
         val oldSocket = socket
@@ -184,8 +183,7 @@ class TvClient(
                             if (webSocket !== socket) return
                             connecting = false
                             connected = true
-                            authorizationOpen = false
-                            consecutiveFailures = 0
+                                                consecutiveFailures = 0
                             nextAutoRetryAt = 0L
                             mainHandler.removeCallbacks(authTimeout)
                             mainHandler.post { if (webSocket === socket) onStatus("Verbunden") }
@@ -263,7 +261,6 @@ class TvClient(
         socket = null
         connecting = false
         connected = false
-        authorizationOpen = false
         previous?.cancel()
     }
 
