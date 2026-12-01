@@ -171,9 +171,9 @@ private fun RemoteApp() {
     LaunchedEffect(wifi) { wifi.removeLegacySuggestions() }
     LaunchedEffect(client, foreground, networkSignal) {
         while (foreground) {
-            if (client.host.isNotBlank() && !client.connected &&
-                (!client.connecting || System.currentTimeMillis() - client.lastConnectAttempt > 15_000L)
-            ) client.connect(client.host)
+            if (client.host.isNotBlank() && client.canAutoReconnect) {
+                client.connect(client.host)
+            }
             delay(3_000L)
         }
     }
@@ -222,7 +222,7 @@ private fun RemoteApp() {
                             CompactRemote(
                                 status = status,
                                 onReconnect = {
-                                    if (client.host.isNotBlank()) client.connect(client.host)
+                                    if (client.host.isNotBlank()) client.restartSession()
                                     else page = 2
                                 },
                                 onPower = {
@@ -373,6 +373,11 @@ private fun RemoteApp() {
                                         client.connect(found, force = true)
                                         mac = client.getMac()
                                     }) { Text("Gefunden: $found") }
+                                }
+                                OutlinedButton(onClick = {
+                                    client.restartSession()
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Verbindung komplett neu starten")
                                 }
                                 OutlinedButton(onClick = {
                                     client.resetPairingAndReconnect()
