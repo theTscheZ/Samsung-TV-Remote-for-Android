@@ -50,6 +50,11 @@ class TvClient(
         private set
     @Volatile var lastConnectAttempt = 0L
         private set
+    @Volatile private var nextAutoRetryAt = 0L
+    @Volatile private var consecutiveFailures = 0
+    @Volatile private var authorizationOpen = false
+    val canAutoReconnect: Boolean
+        get() = !connected && !connecting && System.currentTimeMillis() >= nextAutoRetryAt
     @Volatile var connected = false
         private set
 
@@ -72,7 +77,34 @@ class TvClient(
             .build()
     }
 
-    @Synchronized fun reconnect() { if (host.isNotBlank()) connect(host, force = true) }
+    /** Always tear down the old socket first; manual retry bypasses backoff. */
+    @Synchronized fun reconnect() {
+        if (host.isNotBlank()) connect(host, force = true)
+    }
+
+    private fun scheduleRetry() {
+        consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(6)
+        val interval = (4_000L shl (consecutiveFailures - 1)).coerceAtMost(60_000L)
+        nextAutoRetryAt = System.currentTimeMillis() + interval
+    }
+
+    private fun markDisconnected() {
+        connecting = false
+        connected = false
+        authorizationOpen = false
+        scheduleRetry()
+    }
+
+    /** Manually discard the complete socket session, but retain IP, token and shortcuts. */
+    @Synchronized fun restartSession() {
+        if (host.isBlank()) {
+            mainHandler.post { onStatus("Zuerst TV-IP eingeben") }
+            return
+        }
+        nextAutoRetryAt = 0
+        consecutiveFailures = 0
+        connect(host, force = true)
+    }
 
     @Synchronized fun resetPairingAndReconnect() {
         val address = host
@@ -88,10 +120,14 @@ class TvClient(
         val cleaned = address.trim().removePrefix("http://").removePrefix("https://")
             .substringBefore('/').substringBefore(':')
         if (!isPrivateIp(cleaned)) { onStatus("Nur private IPv4-Adressen erlaubt"); return }
-        if (!force && cleaned == host && (connected || connecting && System.currentTimeMillis() - lastConnectAttempt < 15_000)) return
+        if (!force && cleaned == host && (connected || connecting || System.currentTimeMillis() < nextAutoRetryAt)) return
         connecting = true
+        authorizationOpen = false
         lastConnectAttempt = System.currentTimeMillis()
-        socket?.close(1000, "Reconnect")
+        // cancel() also terminates a stuck handshake; close() can leave it dangling.
+        val oldSocket = socket
+        socket = null
+        oldSocket?.cancel()
         connected = false
         host = cleaned
         onStatus("Verbinde … am TV bestätigen")
@@ -101,6 +137,17 @@ class TvClient(
             if (token.isNotBlank()) "&token=$token" else ""
         socket = localClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             private var authorized = false
+            private var opened = false
+            private val authTimeout = Runnable {
+                if (webSocketIsCurrent() && !authorized && connecting) {
+                    markDisconnected()
+                    socket?.cancel()
+                    mainHandler.post { onStatus("TV hat die Kopplung nicht bestätigt (Zeitüberschreitung)") }
+                }
+            }
+
+            private fun webSocketIsCurrent(): Boolean = activeSocket === socket
+            private var activeSocket: WebSocket? = null
 
             private fun recoverStaleToken(webSocket: WebSocket): Boolean {
                 if (webSocket !== socket || authorized || token.isBlank()) return false
@@ -117,7 +164,16 @@ class TvClient(
             }
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (webSocket === socket) mainHandler.post { onStatus("Warte auf TV-Freigabe") }
+                if (webSocket !== socket) return
+                activeSocket = webSocket
+                opened = true
+                authorizationOpen = true
+                mainHandler.post {
+                    if (webSocket === socket) {
+                        onStatus("Warte auf TV-Freigabe")
+                        mainHandler.postDelayed(authTimeout, 60_000L)
+                    }
+                }
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
@@ -131,7 +187,11 @@ class TvClient(
                             if (webSocket !== socket) return
                             connecting = false
                             connected = true
-                            mainHandler.post { onStatus("Verbunden") }
+                            authorizationOpen = false
+                            consecutiveFailures = 0
+                            nextAutoRetryAt = 0L
+                            mainHandler.removeCallbacks(authTimeout)
+                            mainHandler.post { if (webSocket === socket) onStatus("Verbunden") }
                             requestApps()
                         }
                         "ms.channel.unauthorized", "ms.channel.timeOut" -> {
@@ -163,16 +223,19 @@ class TvClient(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (webSocket !== socket) return
                 if ((response?.code == 401 || response?.code == 403) && recoverStaleToken(webSocket)) return
-                connecting = false
-                connected = false
-                mainHandler.post { onStatus("Verbindung fehlgeschlagen (${cleaned}:8002): ${t.message ?: "Unbekannter Fehler"}") }
+                mainHandler.removeCallbacks(authTimeout)
+                markDisconnected()
+                mainHandler.post {
+                    if (webSocket === socket) onStatus(
+                        "Verbindung fehlgeschlagen (${cleaned}:8002): ${t.message ?: "Unbekannter Fehler"}")
+                }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (webSocket !== socket) return
                 if ((code == 1008 || reason.contains("unauthor", true)) && recoverStaleToken(webSocket)) return
-                connecting = false
-                connected = false
-                mainHandler.post { onStatus("Nicht verbunden (Code $code)") }
+                mainHandler.removeCallbacks(authTimeout)
+                markDisconnected()
+                mainHandler.post { if (webSocket === socket) onStatus("Nicht verbunden (Code $code)") }
             }
         })
     }
@@ -203,7 +266,8 @@ class TvClient(
         socket = null
         connecting = false
         connected = false
-        previous?.close(1000, "Exit")
+        authorizationOpen = false
+        previous?.cancel()
     }
 
     fun getMac(): String = prefs.getString("mac_$host", "").orEmpty()
