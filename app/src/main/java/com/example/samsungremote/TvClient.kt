@@ -52,7 +52,6 @@ class TvClient(
         private set
     @Volatile private var nextAutoRetryAt = 0L
     @Volatile private var consecutiveFailures = 0
-    @Volatile private var authorizationOpen = false
     val canAutoReconnect: Boolean
         get() = !connected && !connecting && System.currentTimeMillis() >= nextAutoRetryAt
     @Volatile var connected = false
@@ -91,7 +90,6 @@ class TvClient(
     private fun markDisconnected() {
         connecting = false
         connected = false
-        authorizationOpen = false
         scheduleRetry()
     }
 
@@ -137,11 +135,12 @@ class TvClient(
             if (token.isNotBlank()) "&token=$token" else ""
         socket = localClient.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             private var authorized = false
-            private var opened = false
             private val authTimeout = Runnable {
                 if (webSocketIsCurrent() && !authorized && connecting) {
                     markDisconnected()
-                    socket?.cancel()
+                    val expired = socket
+                    socket = null
+                    expired?.cancel()
                     mainHandler.post { onStatus("TV hat die Kopplung nicht bestätigt (Zeitüberschreitung)") }
                 }
             }
@@ -166,8 +165,6 @@ class TvClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (webSocket !== socket) return
                 activeSocket = webSocket
-                opened = true
-                authorizationOpen = true
                 mainHandler.post {
                     if (webSocket === socket) {
                         onStatus("Warte auf TV-Freigabe")
